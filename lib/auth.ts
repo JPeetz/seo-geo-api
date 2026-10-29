@@ -6,12 +6,16 @@ import { createHash, timingSafeEqual } from 'crypto';
  *
  * SECURITY MODEL (2026-10-29 — replaces the placeholder that accepted any
  * >=20-char key):
- *   - Server accepts request keys listed in the `SEO_API_KEYS` env var
- *     (comma-separated). No DB; Vercel env config is the source of truth.
+ *   - Server accepts request keys whose SHA-256 hash matches one of the hashes
+ *     in the `SEO_API_KEYS_SHA256` env var (comma-separated hex hashes). Only
+ *     hashes are stored in env — a leaked env file exposes nothing.
  *   - Comparison is TIMING-SAFE (`timingSafeEqual`) so a caller can't infer key
  *     length/characters from response latency.
  *   - `Authorization: Bearer <key>` and `X-API-Key: <key>` both supported.
  *   - Unknown/missing => generic 401 (no format/length hints that aid brute force).
+ *
+ * Generate a hash for the env var:
+ *   echo -n 'your-secret-key' | shasum -a 256 | awk '{print $1}'
  *
  * Usage:
  *   const auth = validateAuth(req);
@@ -29,10 +33,10 @@ function hashKey(raw: string): string {
   return createHash('sha256').update(raw).digest('hex').slice(0, 16);
 }
 
-/** Allowed keys from env; comma-separated, trimmed, empties dropped. */
-function allowedKeys(): string[] {
-  const raw = process.env.SEO_API_KEYS || '';
-  return raw.split(',').map((k) => k.trim()).filter(Boolean);
+/** Allowed key HASHES from env; comma-separated hex, trimmed, lowercase. */
+function allowedHashes(): string[] {
+  const raw = process.env.SEO_API_KEYS_SHA256 || '';
+  return raw.split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
 }
 
 /** Constant-time string equality (the core of the fix). */
@@ -43,10 +47,14 @@ function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(aBuf, bBuf);
 }
 
-/** Keys are compared against the allowed set with a constant-time per-pair. */
+/**
+ * Keys are validated by comparing the SHA-256 of the candidate against the
+ * env-declared allowed hashes, constant-time per pair. No plaintext keys stored.
+ */
 function keyIsAllowed(candidate: string): boolean {
   if (!candidate) return false;
-  return allowedKeys().some((allowed) => safeEqual(allowed, candidate));
+  const candidateHash = createHash('sha256').update(candidate).digest('hex');
+  return allowedHashes().some((allowed) => safeEqual(allowed, candidateHash));
 }
 
 /** Extract the key from Authorization: Bearer or X-API-Key. */

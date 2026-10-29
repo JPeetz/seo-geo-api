@@ -103,7 +103,8 @@ export async function enforceRateLimit(
     okHour = checkInMemory(idKey, 3_600_000, hourLimit, hourStore);
   }
 
-  const resetMin = Math.floor((now + 60_000) / 1000);
+  // X-RateLimit-Reset is a Unix MS timestamp (IETF pattern), Retry-After is seconds.
+  const resetMin = now + 60_000; // ms
   const remaining = okMin ? Math.max(0, minuteLimit - 1) : 0;
 
   if (!okMin || !okHour) {
@@ -137,7 +138,7 @@ export function rateLimitHeaders(): Record<string, string> {
   return {
     'X-RateLimit-Limit': String(perMinute),
     'X-RateLimit-Remaining': String(Math.max(0, perMinute - 1)),
-    'X-RateLimit-Reset': String(Math.floor((Date.now() + 60_000) / 1000)),
+    'X-RateLimit-Reset': String(Date.now() + 60_000),
   };
 }
 

@@ -12,7 +12,7 @@ describe('auth (lib/auth.ts)', () => {
   const SHORT = 'short';
 
   beforeAll(() => {
-    process.env.SEO_API_KEYS = VALID;
+    process.env.SEO_API_KEYS_SHA256 = 'ea36e441262cc831b7ca24a1a4f83a2c9181eb6178288f105451089f0f14f813';
   });
 
   function reqWith(header: string, value: string): NextRequest {
@@ -68,7 +68,7 @@ describe('rate-limit (lib/rate-limit.ts)', () => {
   // Rate limit thresholds are read at module load; set env before import in real
   // usage. Here we lower the minute limit to force a 429 deterministically.
   beforeAll(() => {
-    process.env.SEO_API_KEYS = 'rl-key-0000000000000000';
+    process.env.SEO_API_KEYS_SHA256 = 'cf7bfd65b9fbfd439e020baa5d40432097cee5902cff3a12df56eced758d56f8';
     process.env.SEO_API_RATE_PER_MINUTE = '2';   // only 2 req/min in test
     process.env.SEO_API_RATE_PER_HOUR = '100';
     delete process.env.UPSTASH_REDIS_REST_URL;
@@ -91,14 +91,14 @@ describe('rate-limit (lib/rate-limit.ts)', () => {
     expect(headers.get('Retry-After')).toBe('60');
     expect(headers.get('X-RateLimit-Limit')).toBeDefined();
     expect(headers.get('X-RateLimit-Remaining')).toBe('0');
-    expect(headers.get('X-RateLimit-Reset')).toMatch(/^\d+$/);
+    expect(headers.get('X-RateLimit-Reset')).toMatch(/^\d{13}$/);
   });
 
   it('rateLimitHeaders() emits standard headers on success', () => {
     const h = rateLimitHeaders();
     expect(h['X-RateLimit-Limit']).toBe('2');
     expect('X-RateLimit-Remaining' in h).toBe(true);
-    expect(h['X-RateLimit-Reset']).toMatch(/^\d+$/);
+    expect(h['X-RateLimit-Reset']).toMatch(/^\d{13}$/);
   });
 });
 
@@ -107,7 +107,7 @@ describe('rate-limit (lib/rate-limit.ts)', () => {
 describe('apiHandler (lib/api-handler.ts)', () => {
   const VALID = 'handler-key-1234567890abc';
   beforeAll(() => {
-    process.env.SEO_API_KEYS = VALID;
+    process.env.SEO_API_KEYS_SHA256 = 'e387f1bccefe95fe7998738ab86205af375f3590933443d41901f4064a492425';
     process.env.SEO_API_RATE_PER_MINUTE = '100';
     process.env.SEO_API_RATE_PER_HOUR = '1000';
     delete process.env.UPSTASH_REDIS_REST_URL;
