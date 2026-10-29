@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { buildAEOScore } from '@/lib/geo-utils';
-import { validateAuth } from '@/lib/auth';
+import { apiHandler, ApiError, corsHeaders } from '@/lib/api-handler';
 
 export async function POST(req: NextRequest) {
-  const auth = validateAuth(req);
-  if (!auth.valid) return auth.response!;
-
-  try {
-    const { content } = await req.json();
-    if (!content || typeof content !== 'string')
-      return NextResponse.json({ error: '`content` (string) is required' }, { status: 400 });
-    return NextResponse.json({ success: true, data: buildAEOScore(content) });
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
-  }
+  return apiHandler(req, async ({ json }) => {
+    const { content } = await json();
+    if (!content || typeof content !== 'string') {
+      throw new ApiError(400, '`content` (string) is required');
+    }
+    return { success: true, data: buildAEOScore(content) };
+  });
 }
-export async function OPTIONS() { return new NextResponse(null, { status: 204 }); }
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: corsHeaders() });
+}

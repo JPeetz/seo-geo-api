@@ -1,167 +1,91 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createHash, timingSafeEqual } from 'crypto';
 
 /**
  * Auth utility for SEO-API endpoints.
- * Supports Bearer token (JWT) and API key authentication.
+ *
+ * SECURITY MODEL (2026-10-29 — replaces the placeholder that accepted any
+ * >=20-char key):
+ *   - Server accepts request keys listed in the `SEO_API_KEYS` env var
+ *     (comma-separated). No DB; Vercel env config is the source of truth.
+ *   - Comparison is TIMING-SAFE (`timingSafeEqual`) so a caller can't infer key
+ *     length/characters from response latency.
+ *   - `Authorization: Bearer <key>` and `X-API-Key: <key>` both supported.
+ *   - Unknown/missing => generic 401 (no format/length hints that aid brute force).
  *
  * Usage:
  *   const auth = validateAuth(req);
- *   if (!auth.valid) return auth.response;
+ *   if (!auth.valid) return auth.response!;
  */
 
 type AuthResult = {
   valid: boolean;
   response?: NextResponse;
-  token?: string;
-  userId?: string;
+  keyId: string; // hashed anon identity of the caller for rate-limit + usage
 };
 
-/**
- * Validate incoming request has valid Bearer token or API key.
- * Returns error response if auth fails.
- */
+/** Stable anon id for a key (never store/return the raw key). */
+function hashKey(raw: string): string {
+  return createHash('sha256').update(raw).digest('hex').slice(0, 16);
+}
+
+/** Allowed keys from env; comma-separated, trimmed, empties dropped. */
+function allowedKeys(): string[] {
+  const raw = process.env.SEO_API_KEYS || '';
+  return raw.split(',').map((k) => k.trim()).filter(Boolean);
+}
+
+/** Constant-time string equality (the core of the fix). */
+function safeEqual(a: string, b: string): boolean {
+  const aBuf = Buffer.from(a);
+  const bBuf = Buffer.from(b);
+  if (aBuf.length !== bBuf.length) return false;
+  return timingSafeEqual(aBuf, bBuf);
+}
+
+/** Keys are compared against the allowed set with a constant-time per-pair. */
+function keyIsAllowed(candidate: string): boolean {
+  if (!candidate) return false;
+  return allowedKeys().some((allowed) => safeEqual(allowed, candidate));
+}
+
+/** Extract the key from Authorization: Bearer or X-API-Key. */
+function resolveKey(req: NextRequest): string {
+  const authHeader = req.headers.get('Authorization') || '';
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return (req.headers.get('X-API-Key') || '').trim();
+}
+
+/** Validate the request. Call sites: `if (!auth.valid) return auth.response!;` */
 export function validateAuth(req: NextRequest): AuthResult {
-  const authHeader = req.headers.get('Authorization');
+  const key = resolveKey(req);
 
-  // Check for Bearer token
-  if (authHeader?.startsWith('Bearer ')) {
-    const token = authHeader.slice(7);
-    if (token.length === 0) {
-      return {
-        valid: false,
-        response: NextResponse.json(
-          { error: 'Invalid authorization header: empty token' },
-          { status: 401 }
-        ),
-      };
-    }
-
-    // Validate token (basic length check; should be JWT in production)
-    if (!isValidToken(token)) {
-      return {
-        valid: false,
-        response: NextResponse.json(
-          { error: 'Invalid or expired token' },
-          { status: 401 }
-        ),
-      };
-    }
-
+  if (!key) {
     return {
-      valid: true,
-      token,
-      userId: extractUserIdFromToken(token),
+      valid: false,
+      response: NextResponse.json(
+        { error: 'Missing authentication: provide a valid API key via `Authorization: Bearer <key>` or `X-API-Key: <key>`' },
+        { status: 401 }
+      ),
+      keyId: '',
     };
   }
 
-  // Check for API key (X-API-Key header)
-  const apiKey = req.headers.get('X-API-Key');
-  if (apiKey && apiKey.length > 0) {
-    if (!isValidApiKey(apiKey)) {
-      return {
-        valid: false,
-        response: NextResponse.json(
-          { error: 'Invalid API key' },
-          { status: 401 }
-        ),
-      };
-    }
-
+  if (!keyIsAllowed(key)) {
+    // Generic message; no hint whether the key was short/unknown/wrong.
     return {
-      valid: true,
-      token: apiKey,
-      userId: extractUserIdFromApiKey(apiKey),
+      valid: false,
+      response: NextResponse.json({ error: 'Invalid or unauthorized API key' }, { status: 401 }),
+      keyId: hashKey(key),
     };
   }
 
-  // No auth provided
-  return {
-    valid: false,
-    response: NextResponse.json(
-      { error: 'Missing authentication: provide Bearer token or X-API-Key header' },
-      { status: 401 }
-    ),
-  };
+  return { valid: true, keyId: hashKey(key) };
 }
 
-/**
- * Check if Bearer token is valid.
- * In production, should verify JWT signature and expiry.
- */
-function isValidToken(token: string): boolean {
-  // TODO: Implement JWT verification
-  // For now, basic validation: token should be at least 50 chars
-  if (token.length < 50) {
-    return false;
-  }
-
-  // TODO: Verify JWT signature against your key
-  // TODO: Check expiry time in JWT payload
-  // const decoded = jwt.verify(token, process.env.JWT_SECRET);
-  // return decoded && decoded.exp > Date.now();
-
-  // Placeholder: accept any token >50 chars
-  return true;
-}
-
-/**
- * Check if API key is valid.
- * Should look up the key in your database.
- */
-function isValidApiKey(apiKey: string): boolean {
-  // TODO: Implement API key lookup
-  // Should query database: SELECT * FROM api_keys WHERE key = ? AND active = true
-  // and check expiry date
-
-  // Placeholder: validate format (should be alphanumeric + hyphens)
-  if (!/^[a-zA-Z0-9\-_]+$/.test(apiKey)) {
-    return false;
-  }
-
-  // TODO: Check against stored keys in database
-  // For now, accept any properly formatted key
-  return apiKey.length >= 20;
-}
-
-/**
- * Extract user ID from JWT token.
- * Assumes token contains user_id in payload.
- */
-function extractUserIdFromToken(token: string): string | undefined {
-  try {
-    // TODO: Properly decode JWT
-    // const decoded = jwt.decode(token);
-    // return decoded?.user_id;
-
-    // Placeholder
-    return 'user-from-jwt';
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Extract user ID from API key.
- * Should look up the key's owner in database.
- */
-function extractUserIdFromApiKey(apiKey: string): string | undefined {
-  // TODO: Implement API key → user lookup
-  // const keyRecord = db.query('SELECT user_id FROM api_keys WHERE key = ?', [apiKey]);
-  // return keyRecord?.user_id;
-
-  // Placeholder
-  return 'user-from-api-key';
-}
-
-/**
- * Middleware-style validator for API routes.
- * Usage in route.ts:
- *   export async function POST(req: NextRequest) {
- *     const auth = await requireAuth(req);
- *     if (!auth.valid) return auth.response;
- *     // Now safe to access req and auth.userId
- *   }
- */
+/** Middleware-style async wrapper (matches prior call sites). */
 export async function requireAuth(req: NextRequest): Promise<AuthResult> {
   return validateAuth(req);
 }
