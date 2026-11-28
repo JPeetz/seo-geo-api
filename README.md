@@ -24,21 +24,34 @@ npx vercel --prod
 
 **All endpoints require authentication.** Provide either:
 
-1. **Bearer Token** — `Authorization: Bearer <your-jwt-token>`
-2. **API Key** — `X-API-Key: <your-api-key>`
+1. **Bearer Token** — `Authorization: Bearer <key>`
+2. **API Key** — `X-API-Key: <key>`
 
-Requests without authentication return `401 Unauthorized`. See [AUTH.md](./AUTH.md) for full setup guide, token generation, and examples.
+Requests without authentication return `401 Unauthorized`.
+
+> ⚠️ **You must configure your own API key.** This repository ships **without any
+> key or secret** — no API key, token, or password is committed anywhere. The
+> server validates keys against **SHA-256 hashes** declared by the operator in the
+> `SEO_API_KEYS_SHA256` **environment variable** (comma-separated hex hashes). Even
+> if an env file leaks, it exposes **no usable key**.
+>
+> Before you deploy, generate a key and tell the server only its hash:
+> ```bash
+> echo -n 'your-strong-random-key' | shasum -a 256 | awk '{print $1}'   # put this in SEO_API_KEYS_SHA256
+> ```
+> Then call the API with the **raw key** in the header (the server never stores it).
+> See [AUTH.md](./AUTH.md) for the full setup and hardening notes.
 
 ```bash
 # Example with Bearer token
-curl -X POST https://api.example.com/api/seo/roi \
-  -H "Authorization: Bearer eyJhbGc..." \
+curl -X POST https://your-deployment.vercel.app/api/seo/roi \
+  -H "Authorization: Bearer <your-raw-key>" \
   -H "Content-Type: application/json" \
   -d '{"searchVolume": 5000, "position": 3, ...}'
 
 # Example with API key
-curl -X POST https://api.example.com/api/seo/roi \
-  -H "X-API-Key: your-key-here" \
+curl -X POST https://your-deployment.vercel.app/api/seo/roi \
+  -H "X-API-Key: <your-raw-key>" \
   -H "Content-Type: application/json" \
   -d '{"searchVolume": 5000, "position": 3, ...}'
 ```
@@ -59,6 +72,10 @@ curl -X POST https://api.example.com/api/seo/roi \
 | GEO | `/api/geo/answer-structure` | Algorithmic | Q&A, definition, step pattern detection |
 | GEO | `/api/geo/quotability` | Algorithmic | Per-sentence citation-worthiness scoring |
 | GEO | `/api/geo/eeat-signals` | Algorithmic | E-E-A-T marker detection |
+| GEO | `/api/geo/aeo-audit` | Algorithmic | Answer-Engine Optimization composite (schema, Q/A pairing, direct answer) |
+| GEO | `/api/geo/citability` | Algorithmic | Block-level AI citability grades (A–F) |
+| GEO | `/api/geo/schema-generator` | Generator | Emits ready-to-embed JSON-LD (Article + FAQPage + Organization + BreadcrumbList) |
+| GEO | `/api/geo/internal-links` | Algorithmic | Topical internal cross-link suggestions across a page set |
 | GEO | `/api/geo/evaluation-prompt` | Prompt builder | Returns prompts for your agent's LLM — no server LLM call |
 
 All errors return `{ "error": "message" }` with appropriate HTTP status (400 for validation, 401 for auth, 500 for server error).
@@ -408,6 +425,112 @@ Detects Experience, Expertise, Authority, and Trust markers — the credibility 
 
 ---
 
+### `POST /api/geo/aeo-audit`
+
+**Answer-Engine Optimization.** Composite AEO score (0–100) from three dimensions — schema presence/validity, Q/A pairing, and direct-answer blocks. Schema is the heaviest weight because structured, self-contained answers are what AI engines extract and cite. FAQPage **depth** now matters: 3+ real Q/A pairs score higher than a sparse one-question FAQ, a sparse FAQ is flagged as a gap, and a bare schema block with zero answers is penalized.
+
+**Input**
+```json
+{ "content": "string" }
+```
+
+**Output**
+```json
+{
+  "success": true,
+  "data": {
+    "compositeScore": 0,
+    "rating": "poor | fair | good | strong",
+    "dimensions": { "schema": { "score": 0, "hasSchema": true, "types": [], "valid": true, "faqQuestionCount": 0, "issues": [] }, "qaPairing": { "score": 0 }, "directAnswer": { "score": 0 } },
+    "gaps": ["string"]
+  }
+}
+```
+
+---
+
+### `POST /api/geo/citability`
+
+**Block-level AI citability.** Splits content into answer blocks and grades each (A–F) on self-containment, statistical density, and direct-answer quality — the properties that make a passage worth citing wholesale.
+
+**Input**
+```json
+{ "content": "string" }
+```
+
+**Output**
+```json
+{
+  "success": true,
+  "data": { "blocks": [{ "text": "string", "grade": "A|B|C|D|F", "score": 0, "reasons": ["string"] }], "averageGrade": "A|B|C|D|F" }
+}
+```
+
+---
+
+### `POST /api/geo/schema-generator`
+
+**The AEO gold.** Generates ready-to-embed JSON-LD — Article, Organization, **FAQPage** (the strongest AI-citation lever when it carries multiple real Q/A pairs), and BreadcrumbList — from page metadata. Paste the returned `blocksText` straight into your page's `<head>`.
+
+**Input**
+```json
+{
+  "pageUrl": "string (required)",
+  "siteName": "string (required)",
+  "headline": "string",
+  "description": "string",
+  "image": "string",
+  "datePublished": "string (ISO)",
+  "authorName": "string",
+  "organizationName": "string",
+  "logo": "string",
+  "faq": [{ "q": "string", "a": "string" }],
+  "type": "article | faq | both (default: both)"
+}
+```
+
+**Output**
+```json
+{
+  "success": true,
+  "data": {
+    "blocksText": "string (ready-to-embed JSON-LD)",
+    "blockCount": 0,
+    "types": ["Article", "Organization", "FAQPage", "BreadcrumbList"],
+    "faqQuestionCount": 0
+  }
+}
+```
+
+---
+
+### `POST /api/geo/internal-links`
+
+Topical internal-cross-link suggestions across a page set. Ranks page pairs by **keyword/topic overlap** using the overlap coefficient (overlap / min cardinality) — not Jaccard, which over-penalises short pages. Returns suggested links + orphaned pages.
+
+**Input**
+```json
+{
+  "pages": [{ "url": "string (required)", "title": "string (required)", "content": "string (optional)" }],
+  "minScore": 5,
+  "maxPerPage": 5
+}
+```
+Requires at least 2 pages.
+
+**Output**
+```json
+{
+  "success": true,
+  "data": {
+    "suggestions": [{ "from": "url", "to": "url", "score": 0, "matchedTerms": ["string"] }],
+    "orphanedPages": ["url"]
+  }
+}
+```
+
+---
+
 ### `POST /api/geo/evaluation-prompt`
 
 **The key GEO endpoint.** Returns a pre-built system + user prompt that your AgentForge agent feeds into its own OpenRouter call. No LLM runs on this server — reasoning stays inside your existing agent context, on your key, at your cost.
@@ -546,7 +669,8 @@ All `/api/*` routes have `Access-Control-Allow-Origin: *` — callable from any 
 - **Next.js 14** (App Router, TypeScript)
 - **Vercel** — zero-config deployment
 - **Tailwind CSS** — styling
-- No external API calls on server, no database, no environment variables
+- No database. All SEO/GEO algorithms are self-contained and run on the server.
+- **One required environment variable: `SEO_API_KEYS_SHA256`** — comma-separated SHA-256 hashes of the API keys your server will accept. No key is ever stored in plaintext (see [Authentication](#authentication) and [AUTH.md](./AUTH.md)).
 
 ---
 
