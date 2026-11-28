@@ -536,9 +536,14 @@ export function analyzeSchema(content: string): SchemaAnalysisResult {
   if (hasSchema) score += 40;
   if (valid) score += 20;
   if (schemaTypes.includes('FAQPage') || schemaTypes.includes('QAPage')) score += 25;
+  // A real FAQPage earns more the more Q/A pairs it carries — a lone
+  // 1-question FAQ and a rich 6-question FAQ must NOT score the same.
   if (faqQuestionCount > 0) score += Math.min(15, faqQuestionCount * 5);
+  if (faqQuestionCount >= 3) score += 10;     // sufficient-depth bonus (3+ Q/A)
+  else if (faqQuestionCount > 0) issues.push('FAQPage has <3 Q/A pairs — add more for answer-engine depth');
   if (issues.length === 0) score += 10;
-  score = Math.round(Math.min(100, score));
+  if (hasSchema && faqQuestionCount === 0) score -= 15;  // bare schema, no answers
+  score = Math.max(0, Math.round(Math.min(100, score)));
 
   return { hasSchema, schemaTypes, valid, faqQuestionCount, score, issues };
 }
