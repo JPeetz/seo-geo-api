@@ -1,8 +1,10 @@
-# SEO + GEO API
+# SEO + GEO + AEO API
 
-> REST API + visual interface for SEO and GEO analysis — built for [AgentForge](https://agent-forge.co) autonomous content workflows.
+> REST API + visual interface for SEO, **GEO** (Generative Engine Optimization) and **AEO** (Answer-Engine Optimization) analysis — built for [AgentForge](https://agent-forge.co) autonomous content workflows. Ships with an optional **MCP proxy** (`mcp/`) so AI agents call the live API directly.
 
-Deployable on Vercel in one click. All endpoints accept `POST` with `Content-Type: application/json` and return structured JSON. **Authentication required** — all endpoints require a Bearer token or API key. See [AUTH.md](./AUTH.md) for setup. All SEO and GEO algorithmic endpoints are self-contained. The GEO evaluation prompt endpoint returns a pre-built prompt your agent feeds into its own OpenRouter call — no LLM runs on this server.
+Deployable on Vercel in one click. All endpoints accept `POST` with `Content-Type: application/json` and return structured JSON. **Authentication required** — all endpoints require a Bearer token or API key. See [AUTH.md](./AUTH.md) for setup. All SEO/GEO/AEO algorithmic endpoints are self-contained; the GEO evaluation prompt endpoint returns a pre-built prompt your agent feeds into its own OpenRouter call — no LLM runs on this server.
+
+**Toolset:** 6 SEO scans (keyword density, readability, meta, SERP preview, ROI, page speed), 9 GEO/AEO signals (entity density, answer structure, quotability, E-E-A-T, AEO audit, citability, JSON-LD schema generation, internal-link suggestions, evaluation prompt), plus an API-key–gated MCP proxy that exposes every tool to agents as callable functions.
 
 ---
 
@@ -17,6 +19,47 @@ npm run dev
 # Deploy to Vercel
 npx vercel --prod
 ```
+
+**The deployment needs one env var:** `SEO_API_KEYS_SHA256` — the SHA-256 hash(es)
+of the API key(s) your server will accept. Generate a key and register only its hash:
+
+```bash
+echo -n 'your-strong-random-key' | shasum -a 256 | awk '{print $1}'   # put this in SEO_API_KEYS_SHA256
+```
+
+---
+
+## Optional MCP proxy (for AI agents)
+
+`mcp/` is a stdio MCP server that exposes every endpoint as a callable tool to an
+AI agent (e.g. Hermes, Claude, Codex). It calls the **deployed** API over HTTP —
+single source of truth, so scoring never drifts from the server.
+
+**You configure it with your own API key** (the repo contains no key):
+
+```bash
+cd mcp
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt          # mcp<2.0, httpx
+export SEO_API_URL=https://your-deployment.vercel.app   # optional, defaults to this repo's live URL
+export SEO_API_KEY=<your-raw-key>                       # SAME key that authenticates to the API
+.venv/bin/python server.py                              # runs as stdio MCP
+```
+
+Register it in your agent (Hermes example):
+```yaml
+mcp_servers:
+  seo-api:
+    command: /abs/path/to/seo-geo-api/mcp/.venv/bin/python
+    args:
+      - /abs/path/to/seo-geo-api/mcp/server.py
+    env:
+      SEO_API_KEY: <your-raw-key>
+```
+
+**11 tools:** `seo_keyword_density`, `seo_readability`, `seo_meta_check`,
+`geo_entity_density`, `geo_answer_structure`, `geo_quotability`, `geo_eeat_signals`,
+`geo_aeo_audit`, `geo_citability`, `geo_schema_generator`, `geo_internal_links`.
 
 ---
 
